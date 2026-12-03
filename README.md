@@ -34,10 +34,12 @@ verziókezelés, kísérletkövetés, model registry, REST API, konténerizálá
                                                                                └────────────────┘
 ```
 
-A `docker compose up` négy szolgáltatást indít:
+A `docker compose up` hat szolgáltatást indít:
 
 | Szolgáltatás | Feladat | Cím |
 |---|---|---|
+| `minio` | S3-kompatibilis tárhely, a DVC remote (adatai egy volume-ban) | http://localhost:9001 |
+| `create-buckets` | induláskor létrehozza a `dvc` bucketet, utána leáll | – |
 | `mlflow` | kísérletkövetés és model registry (adatai egy volume-ban) | http://localhost:5000 |
 | `trainer` | induláskor egyszer lefuttat egy tanítást, utána leáll | – |
 | `api` | FastAPI: `/train`, `/predict`, `/health` | http://localhost:8000/docs |
@@ -71,9 +73,11 @@ A `docker compose up` négy szolgáltatást indít:
 Előfeltétel: Docker Desktop (vagy Docker Engine + Compose).
 
 1. **Adat.** A tisztított adatfájlnak itt kell lennie: `data/processed/insurance_clean.csv`.
-   - Ha a projekt a saját gépemen fut: `dvc pull` vagy `dvc repro` elkészíti.
-   - Más gépen: a DVC tárhely helyi mappa (lásd [Döntések](#döntések-és-indoklások)), ezért a beadott ZIP-ben
+   - Ha a projekt a saját gépemen fut: a `dvc pull` letölti a compose-ban futó MinIO-ból (vagy a `dvc repro` elkészíti).
+   - Más gépen: ott a MinIO üresen indul (lásd [Döntések](#döntések-és-indoklások)), ezért a beadott ZIP-ben
      található `insurance_clean.csv` fájlt kell a `data/processed/` mappába másolni.
+   - Opcionális: `.env.example` → `.env` másolás, és saját MinIO-jelszó megadása. Enélkül egy csak helyi
+     használatra szánt alapértelmezett jelszó érvényes (a MinIO portjai csak a saját gépről érhetők el).
 2. **Indítás:**
    ```bash
    docker compose up --build
@@ -116,6 +120,8 @@ pre-commit install
 
 ### Adat és előfeldolgozás (DVC)
 - A nyers CSV (1338 sor, 7 oszlop) **DVC**-vel van verziózva; a Gitben csak a `data/raw/insurance.csv.dvc` mutatófájl van.
+- A DVC remote a compose-ban futó MinIO `dvc` bucketje (`s3://dvc`, `http://localhost:9000`); a hozzáférési kulcs
+  csak a `.dvc/config.local`-ban van, a Gitben nem.
 - `prepare.py`: ellenőrzi, hogy minden várt oszlop megvan, kiszűri a duplikált és hiányos sorokat
   (1 duplikátum volt → **1337 sor**), és elmenti a `data/processed/insurance_clean.csv` fájlt.
 - A `dvc.yaml` két lépést ír le (`prepare` → `train`); a `dvc repro` csak azt futtatja újra, aminek a bemenete változott.
@@ -193,9 +199,11 @@ Minden kép a [`docs/screenshots`](docs/screenshots) mappában van.
 
 ## Döntések és indoklások
 
-- **DVC tárhely: helyi mappa MinIO helyett.** A laboron használt MinIO 2026 szeptemberében megszüntette a nyilvános
-  Docker image-eit; nem hivatalos másolatot ellátási lánc (supply chain) kockázat miatt nem használtam. A DVC remote
-  ezért egy helyi mappa (`../dvc-storage`). Következmény: más gépen a `dvc pull` nem működik, az adatfájl a beadott ZIP-ben van.
+- **DVC tárhely: MinIO a `coollabsio/minio` image-dzsel.** A hivatalos `minio/minio` és `minio/mc` image-ek 2026
+  szeptemberében megszűntek, ezért kezdetben helyi mappát használtam DVC remote-ként. Később átálltam a tárgy
+  `github-fastapi` repójában is használt `coollabsio/minio` image-re, amely a hivatalos MinIO forrásból épül
+  (az `mc` klienst aláírás-ellenőrzéssel tölti le). A bucketet egy egyszer lefutó `create-buckets` szolgáltatás hozza létre.
+  Következmény: mivel a MinIO a saját gépen fut, más gépen a `dvc pull` üres tárhelyet talál; az adatfájl a beadott ZIP-ben van.
 - **pandas 2.3.3** a legújabb 3.x helyett, mert az Evidently 0.7 nem kompatibilis a pandas 3-mal.
 - **Teljesen rögzített függőségek:** a csak a fő csomagokat rögzítő listával a Docker build 20+ percig tartott
   (a pip a verziókat próbálgatta); a minden csomagot rögzítő listával kb. 2 perc.
