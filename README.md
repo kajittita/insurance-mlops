@@ -72,12 +72,28 @@ A `docker compose up` hat szolgáltatást indít:
 
 Előfeltétel: Docker Desktop (vagy Docker Engine + Compose).
 
-1. **Adat.** A tisztított adatfájlnak itt kell lennie: `data/processed/insurance_clean.csv`.
-   - Ha a projekt a saját gépemen fut: a `dvc pull` letölti a compose-ban futó MinIO-ból (vagy a `dvc repro` elkészíti).
-   - Más gépen: ott a MinIO üresen indul (lásd [Döntések](#döntések-és-indoklások)), ezért a beadott ZIP-ben
-     található `insurance_clean.csv` fájlt kell a `data/processed/` mappába másolni.
-   - Opcionális: `.env.example` → `.env` másolás, és saját MinIO-jelszó megadása. Enélkül egy csak helyi
-     használatra szánt alapértelmezett jelszó érvényes (a MinIO portjai csak a saját gépről érhetők el).
+1. **Adat (DVC + MinIO).** A Gitben csak a DVC mutatófájlok vannak, maga az adat a MinIO-ban. A MinIO a compose-ban
+   fut, ezért egy új gépen üresen indul: egyszer fel kell tölteni bele az adatot. A nyers adatfájl (`insurance.csv`)
+   a beadott ZIP-ben van.
+   ```bash
+   python -m venv .venv
+   .venv\Scripts\Activate.ps1                 # Windows PowerShell  (Linux/macOS: source .venv/bin/activate)
+   pip install -r requirements-dev.txt
+   pip install -e .
+   docker compose up -d minio create-buckets  # elindul a MinIO, és létrejön a "dvc" bucket
+   dvc remote modify --local minio access_key_id minioadmin
+   dvc remote modify --local minio secret_access_key change-me-locally
+   ```
+   A hozzáférési kulcs a `.dvc/config.local` fájlba kerül, ami nincs a Gitben. Ha a `.env.example` alapján
+   saját `.env` fájlt hoztál létre más jelszóval, a `secret_access_key` az a jelszó legyen.
+
+   Ezután másold a ZIP-ből az `insurance.csv` fájlt a `data/raw/` mappába, és futtasd:
+   ```bash
+   dvc repro        # előfeldolgozás + tanítás, létrejön a data/processed/insurance_clean.csv
+   dvc push         # az adatok feltöltése a MinIO-ba ("2 files pushed")
+   dvc status -c    # "Cache and remote 'minio' are in sync."
+   ```
+   Innentől a `dvc pull` ezen a gépen is működik; a MinIO adatai a `minio-data` volume-ban megmaradnak.
 2. **Indítás:**
    ```bash
    docker compose up --build
@@ -203,7 +219,8 @@ Minden kép a [`docs/screenshots`](docs/screenshots) mappában van.
   szeptemberében megszűntek, ezért kezdetben helyi mappát használtam DVC remote-ként. Később átálltam a tárgy
   `github-fastapi` repójában is használt `coollabsio/minio` image-re, amely a hivatalos MinIO forrásból épül
   (az `mc` klienst aláírás-ellenőrzéssel tölti le). A bucketet egy egyszer lefutó `create-buckets` szolgáltatás hozza létre.
-  Következmény: mivel a MinIO a saját gépen fut, más gépen a `dvc pull` üres tárhelyet talál; az adatfájl a beadott ZIP-ben van.
+  Következmény: a MinIO a gépen helyben fut, ezért új gépen üresen indul; az adatot egyszer fel kell tölteni
+  (`dvc repro` + `dvc push`, lásd [Indítás](#indítás)), a nyers adatfájl a beadott ZIP-ben van.
 - **pandas 2.3.3** a legújabb 3.x helyett, mert az Evidently 0.7 nem kompatibilis a pandas 3-mal.
 - **Teljesen rögzített függőségek:** a csak a fő csomagokat rögzítő listával a Docker build 20+ percig tartott
   (a pip a verziókat próbálgatta); a minden csomagot rögzítő listával kb. 2 perc.
@@ -230,6 +247,6 @@ A projekt során **Claude (Anthropic)** AI-asszisztenst használtam.
 **Hogyan:**
 - a lépéseket egyenként futtattam és ellenőriztem (tesztek, flake8, pyright, `dvc repro`, a futó rendszer),
   és csak ezután commitoltam;
-- ahol több megoldás volt, én döntöttem – pl. helyi DVC tárhely a már nem elérhető MinIO helyett,
+- ahol több megoldás volt, én döntöttem – pl. a DVC tárhely (előbb helyi mappa, majd MinIO a `coollabsio/minio` image-dzsel),
   publikus repository a branch-védelem miatt, a feladatok feature branchekre bontása;
 - a futtatás és az ellenőrzés során előjött hibákat külön `fix:` commitokban javítottam.
